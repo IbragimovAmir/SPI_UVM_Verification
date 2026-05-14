@@ -256,6 +256,69 @@ class spi_mixed_seq extends spi_base_seq;
 endclass : spi_mixed_seq
 
 
+// -------------------------------------------------------------------
+// Re-read consistency sequence
+// Write once, read 5 times — all reads must return the same value,
+// proving that reads are non-destructive and the register holds state.
+// -------------------------------------------------------------------
+class spi_reread_seq extends spi_base_seq;
+    `uvm_object_utils(spi_reread_seq)
+
+    function new(string name = "spi_reread_seq");
+        super.new(name);
+    endfunction
+
+    virtual task body();
+        `uvm_info("SEQ", "=== Re-read Consistency Sequence ===", UVM_LOW)
+        do_write(7'h00, 8'hA5);       // plant a known value
+        repeat(5) do_read(7'h00);     // five consecutive reads — must all match
+    endtask
+
+endclass : spi_reread_seq
+
+// -------------------------------------------------------------------
+// Walking-bit data sequence
+// For each bit position 0–7: write (1<<i), read back.
+// Isolates single stuck-at faults in the MOSI/MISO shift logic.
+// -------------------------------------------------------------------
+class spi_walking_bit_seq extends spi_base_seq;
+    `uvm_object_utils(spi_walking_bit_seq)
+
+    function new(string name = "spi_walking_bit_seq");
+        super.new(name);
+    endfunction
+
+    virtual task body();
+        `uvm_info("SEQ", "=== Walking-Bit Data Sequence ===", UVM_LOW)
+        for (int i = 0; i < 8; i++) begin
+            do_write(7'h00, 8'h01 << i);
+            do_read (7'h00);
+        end
+    endtask
+
+endclass : spi_walking_bit_seq
+
+// -------------------------------------------------------------------
+// Write-zero after non-zero sequence
+// Write 0xFF, read back (expect 0xFF), then write 0x00, read back
+// (expect 0x00).  Catches sticky-bit bugs where ones cannot be cleared.
+// -------------------------------------------------------------------
+class spi_write_zero_seq extends spi_base_seq;
+    `uvm_object_utils(spi_write_zero_seq)
+
+    function new(string name = "spi_write_zero_seq");
+        super.new(name);
+    endfunction
+
+    virtual task body();
+        `uvm_info("SEQ", "=== Write-Zero After Non-Zero Sequence ===", UVM_LOW)
+        do_write(7'h00, 8'hFF); do_read(7'h00);   // load all-ones
+        do_write(7'h00, 8'h00); do_read(7'h00);   // overwrite with zero
+    endtask
+
+endclass : spi_write_zero_seq
+
+
 // ===================================================================
 //  DRIVER
 //  Implements SPI master timing using the system clock.
@@ -662,26 +725,35 @@ class spi_full_test extends spi_base_test;
         spi_back2back_seq     b2b_seq;
         spi_boundary_data_seq bnd_seq;
         spi_random_seq        rnd_seq;
+        spi_reread_seq        rr_seq;
+        spi_walking_bit_seq   walk_seq;
+        spi_write_zero_seq    wz_seq;
 
         phase.raise_objection(this);
         `uvm_info("TEST", "=== SPI Full Regression Test ===", UVM_NONE)
 
-        rst_seq = spi_reset_seq        ::type_id::create("rst_seq");
-        wr_seq  = spi_write_read_seq   ::type_id::create("wr_seq");
-        err_seq = spi_error_seq        ::type_id::create("err_seq");
-        mix_seq = spi_mixed_seq        ::type_id::create("mix_seq");
-        b2b_seq = spi_back2back_seq    ::type_id::create("b2b_seq");
-        bnd_seq = spi_boundary_data_seq::type_id::create("bnd_seq");
-        rnd_seq = spi_random_seq       ::type_id::create("rnd_seq");
+        rst_seq  = spi_reset_seq        ::type_id::create("rst_seq");
+        wr_seq   = spi_write_read_seq   ::type_id::create("wr_seq");
+        err_seq  = spi_error_seq        ::type_id::create("err_seq");
+        mix_seq  = spi_mixed_seq        ::type_id::create("mix_seq");
+        b2b_seq  = spi_back2back_seq    ::type_id::create("b2b_seq");
+        bnd_seq  = spi_boundary_data_seq::type_id::create("bnd_seq");
+        rnd_seq  = spi_random_seq       ::type_id::create("rnd_seq");
+        rr_seq   = spi_reread_seq       ::type_id::create("rr_seq");
+        walk_seq = spi_walking_bit_seq  ::type_id::create("walk_seq");
+        wz_seq   = spi_write_zero_seq   ::type_id::create("wz_seq");
         rnd_seq.num_txns = 20;
 
-        rst_seq.start(env.agent.seqr);
-        wr_seq .start(env.agent.seqr);
-        err_seq.start(env.agent.seqr);
-        mix_seq.start(env.agent.seqr);
-        b2b_seq.start(env.agent.seqr);
-        bnd_seq.start(env.agent.seqr);
-        rnd_seq.start(env.agent.seqr);
+        rst_seq .start(env.agent.seqr);
+        wr_seq  .start(env.agent.seqr);
+        err_seq .start(env.agent.seqr);
+        mix_seq .start(env.agent.seqr);
+        b2b_seq .start(env.agent.seqr);
+        bnd_seq .start(env.agent.seqr);
+        rnd_seq .start(env.agent.seqr);
+        rr_seq  .start(env.agent.seqr);
+        walk_seq.start(env.agent.seqr);
+        wz_seq  .start(env.agent.seqr);
 
         #500;
         phase.drop_objection(this);
@@ -811,6 +883,70 @@ class spi_random_test extends spi_base_test;
         seq.num_txns = 30;
         seq.start(env.agent.seqr);
         #200;
+        phase.drop_objection(this);
+    endtask
+endclass
+
+
+// -------------------------------------------------------------------
+// Re-read consistency
+// -------------------------------------------------------------------
+class spi_reread_test extends spi_base_test;
+    `uvm_component_utils(spi_reread_test)
+
+    function new(string name = "spi_reread_test", uvm_component parent = null);
+        super.new(name, parent);
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        spi_reread_seq seq;
+        phase.raise_objection(this);
+        `uvm_info("TEST", "=== SPI Re-read Consistency Test ===", UVM_NONE)
+        seq = spi_reread_seq::type_id::create("seq");
+        seq.start(env.agent.seqr);
+        #100;
+        phase.drop_objection(this);
+    endtask
+endclass
+
+// -------------------------------------------------------------------
+// Walking-bit data
+// -------------------------------------------------------------------
+class spi_walking_bit_test extends spi_base_test;
+    `uvm_component_utils(spi_walking_bit_test)
+
+    function new(string name = "spi_walking_bit_test", uvm_component parent = null);
+        super.new(name, parent);
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        spi_walking_bit_seq seq;
+        phase.raise_objection(this);
+        `uvm_info("TEST", "=== SPI Walking-Bit Test ===", UVM_NONE)
+        seq = spi_walking_bit_seq::type_id::create("seq");
+        seq.start(env.agent.seqr);
+        #100;
+        phase.drop_objection(this);
+    endtask
+endclass
+
+// -------------------------------------------------------------------
+// Write-zero after non-zero
+// -------------------------------------------------------------------
+class spi_write_zero_test extends spi_base_test;
+    `uvm_component_utils(spi_write_zero_test)
+
+    function new(string name = "spi_write_zero_test", uvm_component parent = null);
+        super.new(name, parent);
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        spi_write_zero_seq seq;
+        phase.raise_objection(this);
+        `uvm_info("TEST", "=== SPI Write-Zero After Non-Zero Test ===", UVM_NONE)
+        seq = spi_write_zero_seq::type_id::create("seq");
+        seq.start(env.agent.seqr);
+        #100;
         phase.drop_objection(this);
     endtask
 endclass
